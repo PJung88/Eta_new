@@ -1,4 +1,4 @@
-import React, { useEffect, createRef } from 'react';
+import React, { useEffect, useRef, memo } from 'react';
 import { MapContainer, TileLayer, Polyline, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { Coordinates, Stop } from '../types';
@@ -26,25 +26,46 @@ interface MapProps {
 
 const MapUpdater: React.FC<{ center: Coordinates }> = ({ center }) => {
     const map = useMap();
+    const lastCenterRef = useRef<Coordinates>(center);
+
     useEffect(() => {
-        map.setView(center, map.getZoom(), {
-            animate: true,
-            pan: {
-                duration: 1
-            }
-        });
+        // Only pan map if truck has moved significantly (reduces jitter)
+        const distance = Math.sqrt(
+            Math.pow(center[0] - lastCenterRef.current[0], 2) +
+            Math.pow(center[1] - lastCenterRef.current[1], 2)
+        );
+
+        // Pan only if moved more than ~50 meters (0.0005 degrees)
+        if (distance > 0.0005) {
+            map.panTo(center, {
+                animate: true,
+                duration: 0.5,
+                easeLinearity: 0.5
+            });
+            lastCenterRef.current = center;
+        }
     }, [center, map]);
+
     return null;
 }
+
+// Memoized truck marker to prevent unnecessary re-renders
+const TruckMarker = memo<{ position: Coordinates }>(({ position }) => (
+    <Marker position={position} icon={truckIcon}>
+        <Popup>Current Location</Popup>
+    </Marker>
+));
+
+TruckMarker.displayName = 'TruckMarker';
 
 const Map: React.FC<MapProps> = ({ truckPosition, route }) => {
     if (route.length === 0) {
         return <div className="flex items-center justify-center h-full bg-gray-200"><p>Route data not available.</p></div>
     }
-    
+
     const routePath = route.map(stop => stop.location);
     const bounds = L.latLngBounds(routePath);
-    
+
     return (
         <MapContainer center={routePath[0]} bounds={bounds} scrollWheelZoom={true} className="h-full w-full z-0">
             <TileLayer
@@ -52,19 +73,18 @@ const Map: React.FC<MapProps> = ({ truckPosition, route }) => {
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             />
             <Polyline positions={routePath} color="blue" weight={5} opacity={0.7} />
-            
+
             {route.map((stop, index) => (
                 <Marker key={stop.id} position={stop.location} icon={stopIcon(stop.status === 'Completed' ? '#4ade80' : '#9ca3af')}>
                     <Popup>{index + 1}. {stop.name}</Popup>
                 </Marker>
             ))}
 
-            <Marker position={truckPosition} icon={truckIcon}>
-                <Popup>Current Location</Popup>
-            </Marker>
+            <TruckMarker position={truckPosition} />
             <MapUpdater center={truckPosition} />
         </MapContainer>
     );
 };
 
-export default Map;
+// Memoize the entire Map component to prevent unnecessary re-renders
+export default memo(Map);
