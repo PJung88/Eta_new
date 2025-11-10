@@ -9,6 +9,8 @@ import {
   UserRole,
   RerouteSuggestion,
   Stop,
+  GPSData,
+  VehicleSimulationState,
 } from '../types';
 import { ROUTES, SIMULATION_INTERVAL_MS, SIMULATION_SPEED_MPH } from '../constants';
 import { getDelayExplanation } from '../services/geminiService';
@@ -43,6 +45,19 @@ const getDistance = (coord1: Coordinates, coord2: Coordinates) => {
   return d;
 };
 
+// Calculate bearing (heading) between two coordinates in degrees
+const getBearing = (from: Coordinates, to: Coordinates): number => {
+  const lat1 = from[0] * (Math.PI / 180);
+  const lat2 = to[0] * (Math.PI / 180);
+  const dLon = (to[1] - from[1]) * (Math.PI / 180);
+
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  const bearing = Math.atan2(y, x) * (180 / Math.PI);
+
+  return (bearing + 360) % 360; // Normalize to 0-360
+};
+
 
 export const useShipmentData = (initialShipmentData: Shipment, role: UserRole, recipientStopId?: string) => {
   const [shipment, setShipment] = useState<Shipment>(initialShipmentData);
@@ -54,6 +69,24 @@ export const useShipmentData = (initialShipmentData: Shipment, role: UserRole, r
   const [delayReason, setDelayReason] = useState<string | null>(null);
   const [rerouteSuggestion, setRerouteSuggestion] = useState<RerouteSuggestion | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  // GPS tracking state
+  const [gpsHistory, setGpsHistory] = useState<GPSData[]>([]);
+  const [currentGPS, setCurrentGPS] = useState<GPSData>({
+    position: initialShipmentData.origin.location,
+    timestamp: Date.now(),
+    speed: 0,
+    heading: 0,
+    accuracy: 10, // meters
+  });
+
+  // Vehicle simulation state for realistic acceleration/deceleration
+  const [vehicleState, setVehicleState] = useState<VehicleSimulationState>({
+    currentSpeed: 0,
+    targetSpeed: SIMULATION_SPEED_MPH,
+    acceleration: 10, // mph per second
+    isAccelerating: false,
+  });
   
   const fullRoute = useMemo(() => {
     return [shipment.origin, ...(shipment.longHaulStops || []), shipment.hub, ...shipment.lastMileStops];
@@ -105,7 +138,7 @@ export const useShipmentData = (initialShipmentData: Shipment, role: UserRole, r
 
   useEffect(() => {
     setIsLoading(false);
-    
+
     const simulation = setInterval(() => {
       setShipment(prevShipment => {
         if (prevShipment.status === ShipmentStatus.DELIVERED) {
@@ -130,7 +163,31 @@ export const useShipmentData = (initialShipmentData: Shipment, role: UserRole, r
         }
 
         const distanceToTarget = getDistance(truckPosition, currentLegTarget.location);
-        const travelDistance = (SIMULATION_SPEED_MPH * (SIMULATION_INTERVAL_MS / 1000)) / 3600;
+
+        // Enhanced vehicle movement with acceleration/deceleration
+        setVehicleState(prevState => {
+          let newSpeed = prevState.currentSpeed;
+          const stoppingDistance = (prevState.currentSpeed * prevState.currentSpeed) / (2 * prevState.acceleration);
+
+          // Decelerate if approaching target
+          if (distanceToTarget <= stoppingDistance && prevState.currentSpeed > 0) {
+            newSpeed = Math.max(0, prevState.currentSpeed - prevState.acceleration * (SIMULATION_INTERVAL_MS / 1000));
+          }
+          // Accelerate if far from target
+          else if (prevState.currentSpeed < prevState.targetSpeed) {
+            newSpeed = Math.min(prevState.targetSpeed, prevState.currentSpeed + prevState.acceleration * (SIMULATION_INTERVAL_MS / 1000));
+          }
+
+          return {
+            ...prevState,
+            currentSpeed: newSpeed,
+            isAccelerating: newSpeed < prevState.targetSpeed
+          };
+        });
+
+        // Use current speed for travel distance calculation
+        const currentSpeed = vehicleState.currentSpeed;
+        const travelDistance = (currentSpeed * (SIMULATION_INTERVAL_MS / 1000)) / 3600;
 
         let nextPosition: Coordinates;
         let legCompleted = false;
@@ -149,9 +206,28 @@ export const useShipmentData = (initialShipmentData: Shipment, role: UserRole, r
         }
 
         setTruckPosition(nextPosition);
-        
+
+        // Calculate heading and update GPS data
+        const heading = getBearing(truckPosition, nextPosition);
+        const timestamp = Date.now();
+        const gpsData: GPSData = {
+          position: nextPosition,
+          timestamp,
+          speed: currentSpeed,
+          heading,
+          accuracy: 10 + Math.random() * 5, // Simulate GPS accuracy variation (10-15m)
+        };
+
+        setCurrentGPS(gpsData);
+
+        // Add to GPS history (keep last 100 points for performance)
+        setGpsHistory(prev => {
+          const newHistory = [...prev, gpsData];
+          return newHistory.slice(-100);
+        });
+
         const remainingDistance = getDistance(nextPosition, currentLegTarget.location);
-        const timeToTarget = (remainingDistance / SIMULATION_SPEED_MPH) * 60; // in minutes
+        const timeToTarget = (remainingDistance / currentSpeed) * 60; // in minutes
         setEta(Math.round(timeToTarget));
 
         if (legCompleted) {
@@ -225,17 +301,21 @@ export const useShipmentData = (initialShipmentData: Shipment, role: UserRole, r
     return [];
   }, [role, shipment, recipientStopId, hubIndex]);
 
-  return { 
-    shipment, 
-    truckPosition, 
-    eta, 
-    confidence, 
-    traffic, 
-    weather, 
-    delayReason, 
-    rerouteSuggestion, 
+  return {
+    shipment,
+    truckPosition,
+    eta,
+    confidence,
+    traffic,
+    weather,
+    delayReason,
+    rerouteSuggestion,
     isLoading,
     isVisible,
-    visibleRoute
+    visibleRoute,
+    // GPS tracking data
+    currentGPS,
+    gpsHistory,
+    vehicleState,
   };
 };

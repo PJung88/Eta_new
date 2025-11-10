@@ -3,7 +3,7 @@
 import { Shipment, Coordinates, Route, UserRole, ShipmentStatus } from './types';
 
 export const SIMULATION_SPEED_MPH = 60;
-export const SIMULATION_INTERVAL_MS = 2000; // Was 30s, sped up for demo
+export const SIMULATION_INTERVAL_MS = 1000; // 1 second for real-time GPS updates
 
 // Tracking numbers mapped to roles and shipment details
 export const TRACKING_NUMBERS: { [key: string]: { role: UserRole; shipmentId: string; recipientStopId?: string } } = {

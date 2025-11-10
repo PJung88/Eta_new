@@ -62,3 +62,18 @@ export interface RerouteSuggestion {
   timeSavingsMinutes: number;
   confidence: ConfidenceLevel;
 }
+
+export interface GPSData {
+  position: Coordinates;
+  timestamp: number;
+  speed: number; // mph
+  heading: number; // degrees (0-360)
+  accuracy: number; // meters
+}
+
+export interface VehicleSimulationState {
+  currentSpeed: number; // mph
+  targetSpeed: number; // mph
+  acceleration: number; // mph per second
+  isAccelerating: boolean;
+}
